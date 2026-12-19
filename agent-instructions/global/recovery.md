@@ -54,6 +54,24 @@ It rewrites active and archived steps; `--dry-run` previews. Rewriting
 history itself is the user's decision, not yours: never run filter-repo
 or force-push on your own initiative.
 
+### `agentrail renumber` (two steps with the same number)
+
+Two lanes merged into one saga can leave two steps holding one number
+(`045-drives-report` and `045-sudoku-demo`). `status` and `next` report
+it as "Shared numbers". A bare number is then refused as ambiguous, and
+`insert`/`reorder` would only move the collision.
+
+```bash
+agentrail renumber                   # list shared numbers (exit 1 if any)
+agentrail renumber --fix --dry-run   # preview
+agentrail renumber --fix             # move the colliding pending steps to the end
+```
+
+`--fix` moves pending steps only; a completed, in-progress or blocked
+step keeps its number. Wherever a command takes a step, a slug or
+`NNN-slug` works as well as a number and names exactly one step:
+`agentrail close 045-drives-report --summary ... --commit REF`.
+
 ### `agentrail snapshot` (belt-and-suspenders)
 
 Captures `.agentrail/` (and `.agentrail-archive/` if present) into a real

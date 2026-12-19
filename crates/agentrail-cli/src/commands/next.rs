@@ -117,6 +117,7 @@ pub fn run(saga_path: &Path, args: &NextArgs) -> Result<u8> {
     }
 
     crate::commands::status::print_stranded(&saga_dir, config.current_step)?;
+    crate::commands::status::print_duplicates(&saga_dir)?;
 
     // Print current step details
     if config.current_step > 0 {

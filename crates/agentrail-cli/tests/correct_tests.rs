@@ -43,12 +43,12 @@ fn set_cursor(dir: &Path, n: u32) {
 }
 
 fn close_args<'a>(
-    number: u32,
+    step: &'a str,
     commits: &'a [String],
     elsewhere: Option<&'a str>,
 ) -> close::CloseArgs<'a> {
     close::CloseArgs {
-        number,
+        step,
         summary: "done in the libraries",
         commits,
         elsewhere,
@@ -63,7 +63,7 @@ fn close_a_stranded_step_records_where_and_keeps_the_cursor() {
     let saga_dir = saga::saga_dir(tmp.path());
     assert_eq!(step::stranded(&saga_dir, 3).unwrap().len(), 2); // 1 and 2
 
-    close::run(tmp.path(), &close_args(2, &[], Some("libs@0f82f93"))).unwrap();
+    close::run(tmp.path(), &close_args("2", &[], Some("libs@0f82f93"))).unwrap();
     let s2 = load(tmp.path(), 2);
     assert_eq!(s2.status, StepStatus::Completed);
     assert_eq!(s2.done_elsewhere.as_deref(), Some("libs@0f82f93"));
@@ -88,7 +88,7 @@ fn close_a_stranded_step_records_where_and_keeps_the_cursor() {
 fn close_needs_to_know_where_the_work_is() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 3);
-    assert!(close::run(tmp.path(), &close_args(2, &[], None)).is_err());
+    assert!(close::run(tmp.path(), &close_args("2", &[], None)).is_err());
     assert_eq!(load(tmp.path(), 2).status, StepStatus::Pending);
 }
 
@@ -96,8 +96,8 @@ fn close_needs_to_know_where_the_work_is() {
 fn close_refuses_a_completed_step() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 3);
-    close::run(tmp.path(), &close_args(2, &[], Some("x"))).unwrap();
-    assert!(close::run(tmp.path(), &close_args(2, &[], Some("x"))).is_err());
+    close::run(tmp.path(), &close_args("2", &[], Some("x"))).unwrap();
+    assert!(close::run(tmp.path(), &close_args("2", &[], Some("x"))).is_err());
 }
 
 #[test]
@@ -127,10 +127,10 @@ fn close_resolves_commits_in_this_repository() {
     let head = git(&["rev-parse", "HEAD"]).trim().to_string();
     saga_with(tmp.path(), 3);
     let refs = ["HEAD".to_string()];
-    close::run(tmp.path(), &close_args(3, &refs, None)).unwrap();
+    close::run(tmp.path(), &close_args("3", &refs, None)).unwrap();
     assert_eq!(load(tmp.path(), 3).commits, [head]);
     let bad = ["no-such-ref".to_string()];
-    assert!(close::run(tmp.path(), &close_args(2, &bad, None)).is_err());
+    assert!(close::run(tmp.path(), &close_args("2", &bad, None)).is_err());
 }
 
 #[test]
@@ -138,8 +138,8 @@ fn closing_the_current_step_moves_the_cursor_to_the_next_open_one() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 4);
     set_cursor(tmp.path(), 2);
-    close::run(tmp.path(), &close_args(3, &[], Some("lane b"))).unwrap();
-    close::run(tmp.path(), &close_args(2, &[], Some("lane b"))).unwrap();
+    close::run(tmp.path(), &close_args("3", &[], Some("lane b"))).unwrap();
+    close::run(tmp.path(), &close_args("2", &[], Some("lane b"))).unwrap();
     assert_eq!(saga::load_saga(tmp.path()).unwrap().current_step, 4);
 }
 
@@ -147,8 +147,8 @@ fn closing_the_current_step_moves_the_cursor_to_the_next_open_one() {
 fn complete_skips_completed_and_reserved_steps() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 5);
-    close::run(tmp.path(), &close_args(2, &[], Some("elsewhere"))).unwrap();
-    reserve::reserve(tmp.path(), 3, "lane readable").unwrap();
+    close::run(tmp.path(), &close_args("2", &[], Some("elsewhere"))).unwrap();
+    reserve::reserve(tmp.path(), "3", "lane readable").unwrap();
     complete::run(tmp.path(), &complete_args(None, vec![])).unwrap();
     assert_eq!(saga::load_saga(tmp.path()).unwrap().current_step, 4);
 }
@@ -157,8 +157,8 @@ fn complete_skips_completed_and_reserved_steps() {
 fn complete_creates_a_new_step_past_finished_ones() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 3);
-    close::run(tmp.path(), &close_args(2, &[], Some("x"))).unwrap();
-    close::run(tmp.path(), &close_args(3, &[], Some("x"))).unwrap();
+    close::run(tmp.path(), &close_args("2", &[], Some("x"))).unwrap();
+    close::run(tmp.path(), &close_args("3", &[], Some("x"))).unwrap();
     complete::run(tmp.path(), &complete_args(Some("next"), vec![])).unwrap();
     assert_eq!(saga::load_saga(tmp.path()).unwrap().current_step, 4);
     assert_eq!(load(tmp.path(), 4).slug, "next");
@@ -169,7 +169,7 @@ fn reserving_the_current_step_moves_the_cursor_and_unreserve_takes_it_back() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 3);
     set_cursor(tmp.path(), 2);
-    reserve::reserve(tmp.path(), 2, "cloud agent").unwrap();
+    reserve::reserve(tmp.path(), "2", "cloud agent").unwrap();
     assert_eq!(
         load(tmp.path(), 2).reserved_for.as_deref(),
         Some("cloud agent")
@@ -182,7 +182,7 @@ fn reserving_the_current_step_moves_the_cursor_and_unreserve_takes_it_back() {
             .iter()
             .all(|s| s.number != 2)
     );
-    reserve::unreserve(tmp.path(), 2).unwrap();
+    reserve::unreserve(tmp.path(), "2").unwrap();
     assert!(load(tmp.path(), 2).reserved_for.is_none());
     assert!(
         step::stranded(&saga_dir, 3)
@@ -190,20 +190,20 @@ fn reserving_the_current_step_moves_the_cursor_and_unreserve_takes_it_back() {
             .iter()
             .any(|s| s.number == 2)
     );
-    assert!(reserve::unreserve(tmp.path(), 2).is_err());
+    assert!(reserve::unreserve(tmp.path(), "2").is_err());
 }
 
 #[test]
 fn closing_a_reserved_step_ends_the_reservation() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 3);
-    reserve::reserve(tmp.path(), 3, "lane").unwrap();
-    close::run(tmp.path(), &close_args(3, &[], Some("lane's PR"))).unwrap();
+    reserve::reserve(tmp.path(), "3", "lane").unwrap();
+    close::run(tmp.path(), &close_args("3", &[], Some("lane's PR"))).unwrap();
     let s3 = load(tmp.path(), 3);
     assert_eq!(s3.status, StepStatus::Completed);
     assert!(s3.reserved_for.is_none());
     assert!(
-        reserve::reserve(tmp.path(), 3, "x").is_err(),
+        reserve::reserve(tmp.path(), "3", "x").is_err(),
         "a completed step cannot be reserved"
     );
 }
@@ -212,7 +212,7 @@ fn closing_a_reserved_step_ends_the_reservation() {
 fn edit_replaces_a_pending_prompt_but_not_a_completed_one() {
     let tmp = tempdir().unwrap();
     saga_with(tmp.path(), 3);
-    edit::run(tmp.path(), 2, "the corrected prompt").unwrap();
+    edit::run(tmp.path(), "2", "the corrected prompt").unwrap();
     let saga_dir = saga::saga_dir(tmp.path());
     let dir = step::find_step_dir(&saga_dir, 2).unwrap();
     assert_eq!(
@@ -220,9 +220,9 @@ fn edit_replaces_a_pending_prompt_but_not_a_completed_one() {
         "the corrected prompt"
     );
     assert_eq!(load(tmp.path(), 2).description, "the corrected prompt");
-    assert!(edit::run(tmp.path(), 2, "  ").is_err());
-    close::run(tmp.path(), &close_args(2, &[], Some("x"))).unwrap();
-    assert!(edit::run(tmp.path(), 2, "rewrite history").is_err());
+    assert!(edit::run(tmp.path(), "2", "  ").is_err());
+    close::run(tmp.path(), &close_args("2", &[], Some("x"))).unwrap();
+    assert!(edit::run(tmp.path(), "2", "rewrite history").is_err());
 }
 
 #[test]

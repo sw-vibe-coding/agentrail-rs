@@ -6,14 +6,13 @@ use std::path::Path;
 /// Correct a step that is not done yet: replace its prompt (and the
 /// description shown by `status`, the prompt's first 80 characters).
 /// A completed step is history and is refused; reopen it first.
-pub fn run(saga_path: &Path, number: u32, prompt_raw: &str) -> Result<()> {
+pub fn run(saga_path: &Path, step_ref: &str, prompt_raw: &str) -> Result<()> {
     let prompt = agentrail_core::read_input(prompt_raw)?;
     if prompt.trim().is_empty() {
         return Err(Error::Other("the new prompt is empty".into()));
     }
     let saga_dir = saga::saga_dir(saga_path);
-    let step_dir = step::find_step_dir(&saga_dir, number)?;
-    let mut step_cfg = step::load_step(&step_dir)?;
+    let (step_dir, mut step_cfg) = step::resolve(&saga_dir, step_ref)?;
     if step_cfg.status == StepStatus::Completed {
         return Err(Error::Other(format!(
             "step {:03}-{} is completed: its prompt is history (reopen it to change it)",
