@@ -13,21 +13,114 @@ pub fn step_dir(saga_dir: &Path, number: u32, slug: &str) -> PathBuf {
 }
 
 /// Find a step directory by number (slug may vary).
+///
+/// Two lanes merged into one saga can leave several steps with the same
+/// number. The choice is then deterministic: an open step (see
+/// [`is_open`]) before a finished one, in-progress before blocked before
+/// pending, then by directory name. Use [`resolve`] to name one exactly.
 pub fn find_step_dir(saga_dir: &Path, number: u32) -> Result<PathBuf> {
     let steps_dir = saga_dir.join("steps");
     if !steps_dir.is_dir() {
         return Err(Error::NoSteps);
     }
     let prefix = format!("{:03}-", number);
+    let mut matches = Vec::new();
     for entry in std::fs::read_dir(&steps_dir)? {
         let entry = entry?;
         if let Some(name) = entry.file_name().to_str()
             && name.starts_with(&prefix)
         {
-            return Ok(entry.path());
+            matches.push(entry.path());
         }
     }
-    Err(Error::NoCurrentStep)
+    if matches.len() > 1 {
+        matches.sort_by_cached_key(|path| {
+            let rank = load_step(path).map(|s| cursor_rank(&s)).unwrap_or(u8::MAX);
+            (rank, path.clone())
+        });
+    }
+    matches.into_iter().next().ok_or(Error::NoCurrentStep)
+}
+
+/// Order in which steps sharing a number are offered to the cursor.
+fn cursor_rank(config: &StepConfig) -> u8 {
+    if !is_open(config) {
+        return 3;
+    }
+    match config.status {
+        StepStatus::InProgress => 0,
+        StepStatus::Blocked => 1,
+        _ => 2,
+    }
+}
+
+/// `NNN-slug`, the name a step's directory has.
+pub fn label(config: &StepConfig) -> String {
+    step_dir_name(config.number, &config.slug)
+}
+
+/// Resolve a step reference typed by a user: a number (`45`), a full
+/// directory name (`045-sudoku-demo`) or a slug (`sudoku-demo`).
+///
+/// A number shared by several steps, or a slug used more than once, is an
+/// error that lists the exact names to use instead.
+pub fn resolve(saga_dir: &Path, reference: &str) -> Result<(PathBuf, StepConfig)> {
+    let reference = reference.trim();
+    let all = list_steps(saga_dir)?;
+    let is_number = !reference.is_empty() && reference.bytes().all(|b| b.is_ascii_digit());
+    let mut found: Vec<(PathBuf, StepConfig)> = if is_number {
+        let number: u32 = reference
+            .parse()
+            .map_err(|_| Error::Other(format!("step number {reference} is out of range")))?;
+        all.into_iter()
+            .filter(|(_, s)| s.number == number)
+            .collect()
+    } else {
+        let by_name: Vec<_> = all
+            .iter()
+            .filter(|(_, s)| label(s) == reference)
+            .cloned()
+            .collect();
+        if by_name.is_empty() {
+            all.into_iter()
+                .filter(|(_, s)| s.slug == reference)
+                .collect()
+        } else {
+            by_name
+        }
+    };
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    match found.len() {
+        0 => Err(Error::Other(format!(
+            "no step matches \"{reference}\" (give a number, a slug, or NNN-slug)"
+        ))),
+        1 => Ok(found.remove(0)),
+        _ => {
+            let names: Vec<String> = found.iter().map(|(_, s)| label(s)).collect();
+            Err(Error::Other(format!(
+                "\"{reference}\" is ambiguous: it matches {}. Name the step in full, \
+                 or run `agentrail renumber --fix` to give each its own number.",
+                names.join(" and ")
+            )))
+        }
+    }
+}
+
+/// Numbers held by more than one step, lowest first, each with its
+/// steps in directory-name order.
+pub fn duplicates(saga_dir: &Path) -> Result<Vec<(u32, Vec<StepConfig>)>> {
+    let mut groups: std::collections::BTreeMap<u32, Vec<StepConfig>> = Default::default();
+    for (_, s) in list_steps(saga_dir)? {
+        groups.entry(s.number).or_default().push(s);
+    }
+    Ok(groups
+        .into_iter()
+        .filter(|(_, steps)| steps.len() > 1)
+        .map(|(n, mut steps)| {
+            steps.sort_by(|a, b| a.slug.cmp(&b.slug));
+            (n, steps)
+        })
+        .collect())
 }
 
 pub fn load_step(step_dir: &Path) -> Result<StepConfig> {

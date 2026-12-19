@@ -743,7 +743,7 @@ fn reorder_moves_pending_step_forward() {
     complete::run(tmp.path(), &args).unwrap();
 
     // Move step 2 (b) to position 4 -- c,d shift down, b ends at 4.
-    reorder::run(tmp.path(), 2, 4).unwrap();
+    reorder::run(tmp.path(), "2", 4).unwrap();
 
     let saga_dir = saga::saga_dir(tmp.path());
     let steps = step::list_steps(&saga_dir).unwrap();
@@ -813,7 +813,7 @@ fn reopen_completed_step_restores_cursor_and_preserves_commits() {
     );
 
     // Bug reported -- reopen step 1.
-    reopen::run(tmp.path(), 1).unwrap();
+    reopen::run(tmp.path(), "1").unwrap();
 
     let saga_cfg = saga::load_saga(tmp.path()).unwrap();
     assert_eq!(saga_cfg.status, SagaStatus::Active);
@@ -850,7 +850,7 @@ fn reopen_refuses_pending_step() {
     complete::run(tmp.path(), &args).unwrap();
 
     // Step 1 is Pending -- reopen makes no sense here.
-    let err = reopen::run(tmp.path(), 1).unwrap_err();
+    let err = reopen::run(tmp.path(), "1").unwrap_err();
     assert!(
         err.to_string().contains("only completed or blocked"),
         "{err}"

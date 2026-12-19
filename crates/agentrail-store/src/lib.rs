@@ -6,6 +6,7 @@ pub mod git_history;
 pub mod instructions;
 pub mod remap;
 pub mod rename;
+pub mod renumber;
 pub mod saga;
 pub mod session;
 pub mod shadow;

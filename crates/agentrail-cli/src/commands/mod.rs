@@ -17,6 +17,7 @@ pub mod next;
 pub mod plan;
 pub mod remap;
 pub mod rename;
+pub mod renumber;
 pub mod reopen;
 pub mod reorder;
 pub mod reserve;

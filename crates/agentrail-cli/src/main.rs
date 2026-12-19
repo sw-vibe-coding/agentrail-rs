@@ -226,8 +226,8 @@ enum Commands {
     /// cursor's new slot, focus follows the moved step. Otherwise the
     /// cursor tracks the intervening shift by identity.
     Reorder {
-        /// Source step number
-        from: u32,
+        /// Step to move: a number, a slug, or NNN-slug
+        from: String,
         /// Target position (must not exceed the highest step number)
         #[arg(long)]
         to: u32,
@@ -243,8 +243,8 @@ enum Commands {
     /// and no other step is touched. If it is the current step, the cursor
     /// moves to the next open step.
     Close {
-        /// Step number to close
-        number: u32,
+        /// Step to close: a number, a slug, or NNN-slug
+        step: String,
         /// Summary: text, file path, or "-" for stdin
         #[arg(long)]
         summary: String,
@@ -260,8 +260,8 @@ enum Commands {
     /// Rewrites prompt.md and the description `status` shows. A completed
     /// step's prompt is history and is refused (reopen it first).
     Edit {
-        /// Step number to edit
-        number: u32,
+        /// Step to edit: a number, a slug, or NNN-slug
+        step: String,
         /// New prompt: text, file path, or "-" for stdin
         #[arg(long)]
         prompt: String,
@@ -273,16 +273,16 @@ enum Commands {
     /// it. `status` shows it as [r] with its owner. When the owner reports
     /// it done, `agentrail close` it; `agentrail unreserve` takes it back.
     Reserve {
-        /// Step number to reserve
-        number: u32,
+        /// Step to reserve: a number, a slug, or NNN-slug
+        step: String,
         /// Who owns it (a lane, branch or repository)
         #[arg(long = "for")]
         owner: String,
     },
     /// Take back a reserved step
     Unreserve {
-        /// Step number to unreserve
-        number: u32,
+        /// Step to unreserve: a number, a slug, or NNN-slug
+        step: String,
     },
     /// Reopen a completed or blocked step
     ///
@@ -291,8 +291,8 @@ enum Commands {
     /// any git-history linkage from the original completion stays intact —
     /// new work after reopen should be committed on top.
     Reopen {
-        /// Step number to reopen
-        number: u32,
+        /// Step to reopen: a number, a slug, or NNN-slug
+        step: String,
     },
     /// Archive current saga to .agentrail-archive/ and clear .agentrail/
     Archive {
@@ -595,6 +595,40 @@ copy before running filter-repo again: each run overwrites it.")]
         #[arg(long)]
         dry_run: bool,
     },
+    /// Find steps that share a number, and give each its own again
+    ///
+    /// Two agents on two branches each number their steps from where the
+    /// saga stood, so after a merge two steps can hold the same number
+    /// (`045-drives-report` and `045-sudoku-demo`). A number then no longer
+    /// names one step, and `insert`/`reorder` only move the collision.
+    ///
+    /// With no flag this only checks: it lists the shared numbers (and any
+    /// unused ones, which are harmless) and exits 1 if steps share a number.
+    ///
+    /// `--fix` moves each colliding *pending* step after the highest
+    /// number, keeping their order. A step that is completed, in progress
+    /// or blocked never moves: its number is already history. If the cursor
+    /// pointed at a step that moved, it goes to the first open step at or
+    /// after its old number.
+    ///
+    /// Any command that takes a step also accepts its slug or `NNN-slug`,
+    /// which names one step even while numbers collide.
+    #[command(after_help = "\
+EXAMPLES:
+  agentrail renumber                   # check (exit 1 if steps share a number)
+  agentrail renumber --fix --dry-run   # preview
+  agentrail renumber --fix
+  git add -A .agentrail/ && git commit -m \"saga: renumber colliding steps\"
+
+  agentrail close 045-drives-report --summary ... --commit REF   # one of two 45s")]
+    Renumber {
+        /// Move colliding pending steps after the highest number
+        #[arg(long)]
+        fix: bool,
+        /// With --fix: print what would change without writing anything
+        #[arg(long, requires = "fix")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -873,32 +907,30 @@ fn dispatch(saga_path: &std::path::Path, command: Commands) -> agentrail_core::e
             task_type.as_deref(),
         )
         .map(|_| 0),
-        Commands::Reorder { from, to } => commands::reorder::run(saga_path, from, to).map(|_| 0),
-        Commands::Reopen { number } => commands::reopen::run(saga_path, number).map(|_| 0),
+        Commands::Reorder { from, to } => commands::reorder::run(saga_path, &from, to).map(|_| 0),
+        Commands::Reopen { step } => commands::reopen::run(saga_path, &step).map(|_| 0),
         Commands::Close {
-            number,
+            step,
             summary,
             commits,
             elsewhere,
         } => commands::close::run(
             saga_path,
             &commands::close::CloseArgs {
-                number,
+                step: &step,
                 summary: &summary,
                 commits: &commits,
                 elsewhere: elsewhere.as_deref(),
             },
         )
         .map(|_| 0),
-        Commands::Edit { number, prompt } => {
-            commands::edit::run(saga_path, number, &prompt).map(|_| 0)
+        Commands::Edit { step, prompt } => {
+            commands::edit::run(saga_path, &step, &prompt).map(|_| 0)
         }
-        Commands::Reserve { number, owner } => {
-            commands::reserve::reserve(saga_path, number, &owner).map(|_| 0)
+        Commands::Reserve { step, owner } => {
+            commands::reserve::reserve(saga_path, &step, &owner).map(|_| 0)
         }
-        Commands::Unreserve { number } => {
-            commands::reserve::unreserve(saga_path, number).map(|_| 0)
-        }
+        Commands::Unreserve { step } => commands::reserve::unreserve(saga_path, &step).map(|_| 0),
         Commands::Archive { reason } => {
             commands::archive::run(saga_path, reason.as_deref()).map(|_| 0)
         }
@@ -1024,5 +1056,6 @@ fn dispatch(saga_path: &std::path::Path, command: Commands) -> agentrail_core::e
                 dry_run,
             },
         ),
+        Commands::Renumber { fix, dry_run } => commands::renumber::run(saga_path, fix, dry_run),
     }
 }

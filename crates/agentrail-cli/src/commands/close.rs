@@ -4,7 +4,8 @@ use agentrail_store::{git_history, saga, step};
 use std::path::Path;
 
 pub struct CloseArgs<'a> {
-    pub number: u32,
+    /// The step: a number, a slug, or `NNN-slug`.
+    pub step: &'a str,
     /// Summary: text, file path, or "-" for stdin.
     pub summary: &'a str,
     /// Commits in this repository that did the work.
@@ -33,8 +34,8 @@ pub fn run(saga_path: &Path, args: &CloseArgs<'_>) -> Result<()> {
     }
     let mut config = saga::load_saga(saga_path)?;
     let saga_dir = saga::saga_dir(saga_path);
-    let step_dir = step::find_step_dir(&saga_dir, args.number)?;
-    let mut step_cfg = step::load_step(&step_dir)?;
+    let (step_dir, mut step_cfg) = step::resolve(&saga_dir, args.step)?;
+    let number = step_cfg.number;
     if step_cfg.status == StepStatus::Completed {
         return Err(Error::Other(format!(
             "step {:03}-{} is already completed (reopen it to change it)",
@@ -61,8 +62,8 @@ pub fn run(saga_path: &Path, args: &CloseArgs<'_>) -> Result<()> {
     step::save_summary(&step_dir, &summary)?;
     println!("Closed step {:03}-{}.", step_cfg.number, step_cfg.slug);
 
-    if args.number == config.current_step {
-        if let Some(next) = step::next_open_after(&saga_dir, args.number)? {
+    if number == config.current_step {
+        if let Some(next) = step::next_open_after(&saga_dir, number)? {
             config.current_step = next;
             saga::save_saga(saga_path, &config)?;
             println!("Cursor moved to the next open step, {next:03}.");

@@ -6,12 +6,12 @@ use std::path::Path;
 /// Reopen a completed or blocked step: transitions it back to InProgress,
 /// clears `completed_at`, and resets the saga cursor to that step.
 /// Recorded `commits` are preserved so the git-history linkage stays intact.
-pub fn run(saga_path: &Path, number: u32) -> Result<()> {
+pub fn run(saga_path: &Path, step_ref: &str) -> Result<()> {
     let mut config = saga::load_saga(saga_path)?;
     let saga_dir = saga::saga_dir(saga_path);
 
-    let step_dir = step::find_step_dir(&saga_dir, number)?;
-    let mut step_cfg = step::load_step(&step_dir)?;
+    let (step_dir, mut step_cfg) = step::resolve(&saga_dir, step_ref)?;
+    let number = step_cfg.number;
 
     match step_cfg.status {
         StepStatus::Completed | StepStatus::Blocked => {}

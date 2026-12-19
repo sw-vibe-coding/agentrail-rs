@@ -1,11 +1,22 @@
-use agentrail_core::error::Result;
+use agentrail_core::error::{Error, Result};
 use agentrail_store::{saga, step};
 use std::path::Path;
 
 /// Move an existing pending/in-progress step to a new position.
-pub fn run(saga_path: &Path, from: u32, to: u32) -> Result<()> {
+pub fn run(saga_path: &Path, step_ref: &str, to: u32) -> Result<()> {
     let mut config = saga::load_saga(saga_path)?;
     let saga_dir = saga::saga_dir(saga_path);
+
+    // Positions are numbers: while two steps share one, a move cannot say
+    // which it means and would only carry the collision along.
+    if let Some((number, steps)) = step::duplicates(&saga_dir)?.into_iter().next() {
+        let names: Vec<String> = steps.iter().map(step::label).collect();
+        return Err(Error::Other(format!(
+            "steps {} share number {number:03}: run `agentrail renumber --fix` before reordering",
+            names.join(" and ")
+        )));
+    }
+    let from = step::resolve(&saga_dir, step_ref)?.1.number;
 
     step::move_step(&saga_dir, from, to)?;
 

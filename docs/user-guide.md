@@ -314,6 +314,8 @@ interface.
 | `agentrail edit <N> --prompt <p>` | Correct the prompt of a step not yet done |
 | `agentrail reserve <N> --for <owner>` | Reserve a step for another lane, branch or repository |
 | `agentrail unreserve <N>` | Take a reserved step back |
+| `agentrail renumber [--fix] [--dry-run]` | List steps that share a number; `--fix` moves the pending ones to the end |
+| `agentrail remap [<commit-map>] [--from OLD --to NEW]` | Repair recorded commit hashes after a history rewrite |
 | `agentrail --version` | Show version and build info |
 
 ### Complete flags
@@ -451,6 +453,43 @@ of blindly to N+1; with no open step left it creates the next step
 after the highest number. And `status` and `next` list **stranded**
 steps (pending, unreserved, behind the cursor) with the three ways to
 resolve each.
+
+### Two steps with the same number: `agentrail renumber`
+
+Two agents on two branches each number their steps from where the saga
+stood. After the branches merge, two steps can hold one number:
+`045-drives-report` and `045-sudoku-demo`. The directories do not
+collide, but a number no longer names one step, and `insert` and
+`reorder` shift every step in between, so they only move the collision.
+`status` and `next` report it under "Shared numbers".
+
+```bash
+agentrail renumber                   # list shared numbers; exit 1 if any
+agentrail renumber --fix --dry-run   # preview
+agentrail renumber --fix             # give each colliding pending step its own number
+git add -A .agentrail/ && git commit -m "saga: renumber colliding steps"
+```
+
+`--fix` moves each colliding **pending** step after the highest number,
+keeping their order. A step that is completed, in progress or blocked
+never moves, because its number is already history; if two such steps
+share a number they are listed as kept and the command exits 1. If the
+cursor pointed at a step that moved, it goes to the first open step at
+or after its old number, so nothing in between is stranded.
+
+### Naming a step by slug
+
+`close`, `edit`, `reserve`, `unreserve`, `reopen` and `reorder` take a
+step as a number (`45`), a slug (`sudoku-demo`) or a directory name
+(`045-sudoku-demo`). While two steps share a number, the bare number is
+refused with both names, and the slug or directory name picks one:
+
+```bash
+agentrail close 045-drives-report --summary "Drives report" --commit 5a93fae
+```
+
+`reorder` refuses to run at all while any number is shared: run
+`agentrail renumber --fix` first.
 
 ## Tips
 

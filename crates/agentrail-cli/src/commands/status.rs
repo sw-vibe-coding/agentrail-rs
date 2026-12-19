@@ -42,6 +42,7 @@ pub fn run(saga_path: &Path) -> Result<()> {
     }
 
     print_stranded(&saga_dir, config.current_step)?;
+    print_duplicates(&saga_dir)?;
 
     // Read-only freshness warning — never auto-applies from `status`.
     if let Ok(Some(msg)) = instructions::freshness_warning(saga_path) {
@@ -60,6 +61,27 @@ pub fn run(saga_path: &Path) -> Result<()> {
         println!("{msg}");
     }
 
+    Ok(())
+}
+
+/// Warn about steps that share a number (two lanes merged into one saga).
+pub fn print_duplicates(saga_dir: &Path) -> Result<()> {
+    let duplicates = step::duplicates(saga_dir)?;
+    if duplicates.is_empty() {
+        return Ok(());
+    }
+    println!();
+    println!(
+        "Shared numbers: {} number(s) are held by more than one step:",
+        duplicates.len()
+    );
+    for (_, steps) in &duplicates {
+        let names: Vec<String> = steps.iter().map(step::label).collect();
+        println!("  {}", names.join(", "));
+    }
+    println!(
+        "  agentrail renumber --fix moves the pending ones to the end; or name a step by slug."
+    );
     Ok(())
 }
 
