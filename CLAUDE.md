@@ -76,7 +76,10 @@ Dependency flow: `cli -> store, exec, validate -> core`
   (exit 1 if any). When two merged lanes leave two steps with one
   number, `agentrail renumber` lists them (exit 1 if any) and `--fix`
   moves the colliding pending steps after the highest number; completed,
-  in-progress and blocked steps never move. `close`, `edit`, `reserve`,
+  in-progress and blocked steps are never moved by `--fix`. `agentrail
+  renumber --step NNN-slug [--to N]` moves one named step of any status
+  to an unused number (for two finished steps sharing one). `reorder`
+  is refused only when its range touches a shared number. `close`, `edit`, `reserve`,
   `unreserve`, `reopen` and `reorder` accept a slug or `NNN-slug` as
   well as a number (`step::resolve`), and refuse a bare number that two
   steps share. New step.toml fields `reserved_for` and `done_elsewhere`
@@ -166,7 +169,8 @@ and archive the other.
 If the lanes were merged live anyway, `agentrail renumber` lists the
 numbers two steps now share and `agentrail renumber --fix` moves the
 colliding pending steps after the highest number. Finished steps keep
-their numbers; name one of two with its slug or `NNN-slug`.
+their numbers unless you move one by name with `agentrail renumber
+--step NNN-slug`; name one of two with its slug or `NNN-slug`.
 
 ## Storage Layout
 

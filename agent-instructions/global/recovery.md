@@ -65,10 +65,15 @@ it as "Shared numbers". A bare number is then refused as ambiguous, and
 agentrail renumber                   # list shared numbers (exit 1 if any)
 agentrail renumber --fix --dry-run   # preview
 agentrail renumber --fix             # move the colliding pending steps to the end
+agentrail renumber --step NNN-slug   # move one named step, even a finished one
 ```
 
 `--fix` moves pending steps only; a completed, in-progress or blocked
-step keeps its number. Wherever a command takes a step, a slug or
+step keeps its number. When every step sharing a number is finished,
+`--step NNN-slug [--to N]` moves the one you name to an unused number
+(default: after the highest); move the later of the two, and say so in
+your summary. `reorder` is refused only when the move touches a shared
+number. Wherever a command takes a step, a slug or
 `NNN-slug` works as well as a number and names exactly one step:
 `agentrail close 045-drives-report --summary ... --commit REF`.
 

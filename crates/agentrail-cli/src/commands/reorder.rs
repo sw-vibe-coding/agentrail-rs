@@ -7,16 +7,25 @@ pub fn run(saga_path: &Path, step_ref: &str, to: u32) -> Result<()> {
     let mut config = saga::load_saga(saga_path)?;
     let saga_dir = saga::saga_dir(saga_path);
 
-    // Positions are numbers: while two steps share one, a move cannot say
-    // which it means and would only carry the collision along.
-    if let Some((number, steps)) = step::duplicates(&saga_dir)?.into_iter().next() {
+    let from = step::resolve(&saga_dir, step_ref)?.1.number;
+
+    // Positions are numbers: a move that starts at, ends at or sweeps
+    // across a number two steps share cannot say which step it means and
+    // would only carry the collision along. A shared number outside the
+    // range is not touched and does not block the move.
+    let (lo, hi) = (from.min(to), from.max(to));
+    if let Some((number, steps)) = step::duplicates(&saga_dir)?
+        .into_iter()
+        .find(|(n, _)| (lo..=hi).contains(n))
+    {
         let names: Vec<String> = steps.iter().map(step::label).collect();
         return Err(Error::Other(format!(
-            "steps {} share number {number:03}: run `agentrail renumber --fix` before reordering",
+            "steps {} share number {number:03}, inside the range this move touches \
+             ({lo:03}..={hi:03}): run `agentrail renumber --fix`, or move one of them with \
+             `agentrail renumber --step NNN-slug`, first",
             names.join(" and ")
         )));
     }
-    let from = step::resolve(&saga_dir, step_ref)?.1.number;
 
     step::move_step(&saga_dir, from, to)?;
 
