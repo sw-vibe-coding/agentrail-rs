@@ -194,12 +194,12 @@ fn an_unknown_step_reference_says_so() {
 }
 
 #[test]
-fn reorder_refuses_while_numbers_collide_and_takes_a_slug_after() {
+fn reorder_refuses_across_a_shared_number_and_takes_a_slug_after() {
     let tmp = tempdir().unwrap();
     merged_lanes(tmp.path());
     add(tmp.path(), 4, "icon-fix", StepStatus::Pending);
 
-    let out = agentrail(tmp.path(), &["reorder", "icon-fix", "--to", "3"]);
+    let out = agentrail(tmp.path(), &["reorder", "icon-fix", "--to", "2"]);
     let t = text(&out);
     assert_ne!(out.status.code(), Some(0), "{t}");
     assert!(t.contains("agentrail renumber --fix"), "{t}");
@@ -220,5 +220,129 @@ fn reorder_refuses_while_numbers_collide_and_takes_a_slug_after() {
             "004-build-fix",
             "005-icon-fix"
         ]
+    );
+}
+
+/// 001 and 002 are each held by two finished steps (the X_eTaL case:
+/// nothing `--fix` may move), then 003 and 004 are pending.
+fn two_finished_pairs(root: &Path) {
+    saga::init_saga(root, "s", "plan").unwrap();
+    add(root, 1, "trace-parens", StepStatus::Completed);
+    add(root, 1, "in-memory", StepStatus::Completed);
+    add(root, 2, "rank-fill", StepStatus::Completed);
+    add(root, 2, "rank-empty", StepStatus::Completed);
+    add(root, 3, "index", StepStatus::Pending);
+    add(root, 4, "words", StepStatus::Pending);
+    let mut config = saga::load_saga(root).unwrap();
+    config.current_step = 3;
+    saga::save_saga(root, &config).unwrap();
+}
+
+#[test]
+fn reorder_works_when_the_shared_number_is_outside_the_move() {
+    let tmp = tempdir().unwrap();
+    two_finished_pairs(tmp.path());
+
+    let out = agentrail(tmp.path(), &["reorder", "words", "--to", "3"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(dirs(tmp.path()).contains(&"003-words".to_string()));
+    assert!(dirs(tmp.path()).contains(&"004-index".to_string()));
+}
+
+#[test]
+fn fix_keeps_finished_steps_and_says_how_to_move_one() {
+    let tmp = tempdir().unwrap();
+    two_finished_pairs(tmp.path());
+    let before = dirs(tmp.path());
+
+    let out = agentrail(tmp.path(), &["renumber", "--fix"]);
+    let t = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{t}");
+    assert!(t.contains("kept   001-trace-parens [completed]"), "{t}");
+    assert!(t.contains("agentrail renumber --step NNN-slug"), "{t}");
+    assert_eq!(dirs(tmp.path()), before);
+}
+
+#[test]
+fn step_moves_a_finished_step_and_reports_what_is_still_shared() {
+    let tmp = tempdir().unwrap();
+    two_finished_pairs(tmp.path());
+
+    let preview = agentrail(
+        tmp.path(),
+        &["renumber", "--step", "001-in-memory", "--dry-run"],
+    );
+    let t = text(&preview);
+    assert_eq!(preview.status.code(), Some(0), "{t}");
+    assert!(
+        t.contains("would move  001-in-memory -> 005-in-memory"),
+        "{t}"
+    );
+    assert!(dirs(tmp.path()).contains(&"001-in-memory".to_string()));
+
+    // One pair fixed, the other still shared: exit 1 and say which.
+    let out = agentrail(tmp.path(), &["renumber", "--step", "in-memory"]);
+    let t = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{t}");
+    assert!(t.contains("moved  001-in-memory -> 005-in-memory"), "{t}");
+    assert!(t.contains("Still shared:"), "{t}");
+    assert!(t.contains("Number 002 is shared by:"), "{t}");
+    assert!(!t.contains("Number 001"), "{t}");
+
+    let out = agentrail(
+        tmp.path(),
+        &["renumber", "--step", "rank-empty", "--to", "6"],
+    );
+    let t = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{t}");
+    assert_eq!(
+        dirs(tmp.path()),
+        vec![
+            "001-trace-parens",
+            "002-rank-fill",
+            "003-index",
+            "004-words",
+            "005-in-memory",
+            "006-rank-empty"
+        ]
+    );
+    let saga_dir = saga::saga_dir(tmp.path());
+    let moved = step::load_step(&saga_dir.join("steps/006-rank-empty")).unwrap();
+    assert_eq!(moved.number, 6);
+    assert_eq!(moved.status, StepStatus::Completed);
+    assert_eq!(saga::load_saga(tmp.path()).unwrap().current_step, 3);
+    assert_eq!(agentrail(tmp.path(), &["renumber"]).status.code(), Some(0));
+}
+
+#[test]
+fn step_refuses_a_number_in_use_and_a_bare_shared_number() {
+    let tmp = tempdir().unwrap();
+    two_finished_pairs(tmp.path());
+
+    let out = agentrail(
+        tmp.path(),
+        &["renumber", "--step", "in-memory", "--to", "3"],
+    );
+    let t = text(&out);
+    assert_ne!(out.status.code(), Some(0), "{t}");
+    assert!(t.contains("taken by 003-index"), "{t}");
+
+    let out = agentrail(tmp.path(), &["renumber", "--step", "1"]);
+    let t = text(&out);
+    assert_ne!(out.status.code(), Some(0), "{t}");
+    assert!(t.contains("ambiguous"), "{t}");
+
+    // --to belongs to --step, and --step excludes --fix.
+    assert_ne!(
+        agentrail(tmp.path(), &["renumber", "--to", "9"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_ne!(
+        agentrail(tmp.path(), &["renumber", "--fix", "--step", "in-memory"])
+            .status
+            .code(),
+        Some(0)
     );
 }

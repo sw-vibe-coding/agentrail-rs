@@ -611,6 +611,13 @@ copy before running filter-repo again: each run overwrites it.")]
     /// pointed at a step that moved, it goes to the first open step at or
     /// after its old number.
     ///
+    /// When the steps sharing a number are all started or finished, `--fix`
+    /// leaves them. `--step STEP` moves the one you name, whatever its
+    /// status, to an unused number: `--to N`, or one past the highest. Its
+    /// directory, step.toml and transcript header change; its commits,
+    /// status and dates do not, so `audit` still matches. Its old number
+    /// may still appear in commit messages and summaries.
+    ///
     /// Any command that takes a step also accepts its slug or `NNN-slug`,
     /// which names one step even while numbers collide.
     #[command(after_help = "\
@@ -618,6 +625,8 @@ EXAMPLES:
   agentrail renumber                   # check (exit 1 if steps share a number)
   agentrail renumber --fix --dry-run   # preview
   agentrail renumber --fix
+  agentrail renumber --step 289-trace-parens           # a finished step, to the end
+  agentrail renumber --step 289-trace-parens --to 296  # or to an unused number
   git add -A .agentrail/ && git commit -m \"saga: renumber colliding steps\"
 
   agentrail close 045-drives-report --summary ... --commit REF   # one of two 45s")]
@@ -625,8 +634,14 @@ EXAMPLES:
         /// Move colliding pending steps after the highest number
         #[arg(long)]
         fix: bool,
-        /// With --fix: print what would change without writing anything
-        #[arg(long, requires = "fix")]
+        /// Move this one step (a slug or NNN-slug), whatever its status
+        #[arg(long, conflicts_with = "fix")]
+        step: Option<String>,
+        /// With --step: the unused number to give it (default: highest + 1)
+        #[arg(long, requires = "step")]
+        to: Option<u32>,
+        /// With --fix or --step: print what would change without writing anything
+        #[arg(long)]
         dry_run: bool,
     },
 }
@@ -1056,6 +1071,19 @@ fn dispatch(saga_path: &std::path::Path, command: Commands) -> agentrail_core::e
                 dry_run,
             },
         ),
-        Commands::Renumber { fix, dry_run } => commands::renumber::run(saga_path, fix, dry_run),
+        Commands::Renumber {
+            fix,
+            step,
+            to,
+            dry_run,
+        } => commands::renumber::run(
+            saga_path,
+            &commands::renumber::RenumberArgs {
+                fix,
+                step: step.as_deref(),
+                to,
+                dry_run,
+            },
+        ),
     }
 }

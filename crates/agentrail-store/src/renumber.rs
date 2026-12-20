@@ -9,10 +9,11 @@
 //! [`check`] reports duplicates (and gaps, which are harmless). [`fix`]
 //! moves the colliding *pending* steps after the highest number, keeping
 //! their order. A step that was started or finished never moves: its
-//! number is in commit messages, transcripts and people's heads.
+//! number is in commit messages, transcripts and people's heads. When two
+//! such steps share a number, [`move_one`] moves one the caller names.
 
 use crate::{saga, step};
-use agentrail_core::error::Result;
+use agentrail_core::error::{Error, Result};
 use agentrail_core::{StepConfig, StepStatus};
 use std::path::Path;
 
@@ -159,6 +160,83 @@ pub fn fix(saga_path: &Path, dry_run: bool) -> Result<Report> {
         }
     }
 
+    Ok(report)
+}
+
+/// Give one named step a number nobody holds, whatever its status.
+///
+/// [`fix`] never moves a step that was started or finished, so two such
+/// steps sharing a number stay that way. This is the deliberate way out:
+/// the caller names the step and accepts that its number changes. `to`
+/// defaults to one past the highest number and must be unused. The
+/// header of the step's `transcript.md` is updated to the new name, and
+/// the cursor follows if it pointed at this step.
+pub fn move_one(
+    saga_path: &Path,
+    reference: &str,
+    to: Option<u32>,
+    dry_run: bool,
+) -> Result<Report> {
+    let mut report = check(saga_path)?;
+    let saga_dir = saga::saga_dir(saga_path);
+    let mut config = saga::load_saga(saga_path)?;
+    let (old_dir, cfg) = step::resolve(&saga_dir, reference)?;
+
+    let all = step::list_steps(&saga_dir)?;
+    let max = all.iter().map(|(_, s)| s.number).max().unwrap_or(0);
+    let target = to.unwrap_or(max + 1);
+    if target == 0 {
+        return Err(Error::Other("step numbers start at 1".into()));
+    }
+    if target == cfg.number {
+        return Err(Error::Other(format!(
+            "{} already has number {target:03}",
+            step::label(&cfg)
+        )));
+    }
+    if let Some((_, holder)) = all.iter().find(|(_, s)| s.number == target) {
+        return Err(Error::Other(format!(
+            "number {target:03} is taken by {}: pick an unused number, or omit --to for {:03}",
+            step::label(holder),
+            max + 1
+        )));
+    }
+
+    let pointed = config.current_step == cfg.number
+        && step::find_step_dir(&saga_dir, config.current_step)
+            .ok()
+            .as_deref()
+            == Some(old_dir.as_path());
+
+    if !dry_run {
+        let old_label = step::label(&cfg);
+        let new_dir = step::step_dir(&saga_dir, target, &cfg.slug);
+        std::fs::rename(&old_dir, &new_dir)?;
+        let mut moved = step::load_step(&new_dir)?;
+        moved.number = target;
+        step::save_step(&new_dir, &moved)?;
+
+        let transcript = new_dir.join(crate::digest::TRANSCRIPT_FILE);
+        if let Ok(body) = std::fs::read_to_string(&transcript) {
+            let old_title = format!("# Transcript: step {old_label}\n");
+            if body.starts_with(&old_title) {
+                let new_title = format!("# Transcript: step {}\n", step::label(&moved));
+                std::fs::write(&transcript, body.replacen(&old_title, &new_title, 1))?;
+            }
+        }
+        if pointed {
+            config.current_step = target;
+            saga::save_saga(saga_path, &config)?;
+        }
+    }
+    if pointed {
+        report.cursor = Some((cfg.number, target));
+    }
+    report.moves.push(Move {
+        slug: cfg.slug.clone(),
+        from: cfg.number,
+        to: target,
+    });
     Ok(report)
 }
 
@@ -397,5 +475,83 @@ mod tests {
         let again = fix(tmp.path(), false).unwrap();
         assert!(again.moves.is_empty());
         assert_eq!(names(tmp.path()), after);
+    }
+    #[test]
+    fn move_one_gives_a_finished_step_the_next_number() {
+        let tmp = tempdir().unwrap();
+        saga::init_saga(tmp.path(), "s", "plan").unwrap();
+        add(tmp.path(), 1, "trace-parens", StepStatus::Completed);
+        add(tmp.path(), 1, "in-memory", StepStatus::Completed);
+        add(tmp.path(), 2, "todo", StepStatus::Pending);
+        set_cursor(tmp.path(), 2);
+        let dir = step::step_dir(&saga::saga_dir(tmp.path()), 1, "in-memory");
+        std::fs::write(
+            dir.join("transcript.md"),
+            "# Transcript: step 001-in-memory\n\n- commits: abc\n\nstep 001-in-memory in the body\n",
+        )
+        .unwrap();
+
+        // --fix cannot help: both are finished.
+        assert!(fix(tmp.path(), false).unwrap().moves.is_empty());
+
+        let planned = move_one(tmp.path(), "in-memory", None, true).unwrap();
+        assert_eq!(names(tmp.path()).len(), 3);
+        let report = move_one(tmp.path(), "001-in-memory", None, false).unwrap();
+        assert_eq!(planned, report);
+        assert_eq!(
+            report.moves,
+            vec![Move {
+                slug: "in-memory".into(),
+                from: 1,
+                to: 3
+            }]
+        );
+        assert_eq!(report.cursor, None);
+        assert_eq!(
+            names(tmp.path()),
+            vec!["001-trace-parens", "002-todo", "003-in-memory"]
+        );
+        let moved = step::step_dir(&saga::saga_dir(tmp.path()), 3, "in-memory");
+        assert_eq!(
+            step::load_step(&moved).unwrap().status,
+            StepStatus::Completed
+        );
+        assert_eq!(
+            std::fs::read_to_string(moved.join("transcript.md")).unwrap(),
+            "# Transcript: step 003-in-memory\n\n- commits: abc\n\nstep 001-in-memory in the body\n"
+        );
+        assert!(check(tmp.path()).unwrap().duplicates.is_empty());
+    }
+
+    #[test]
+    fn move_one_takes_an_unused_number_and_refuses_a_used_one() {
+        let tmp = tempdir().unwrap();
+        saga::init_saga(tmp.path(), "s", "plan").unwrap();
+        add(tmp.path(), 1, "a", StepStatus::Completed);
+        add(tmp.path(), 1, "b", StepStatus::Completed);
+        add(tmp.path(), 3, "c", StepStatus::Pending);
+
+        let err = move_one(tmp.path(), "b", Some(3), false).unwrap_err();
+        assert!(err.to_string().contains("taken by 003-c"), "{err}");
+        assert!(move_one(tmp.path(), "b", Some(1), false).is_err());
+        assert!(move_one(tmp.path(), "b", Some(0), false).is_err());
+        // A bare number two steps share does not name one.
+        assert!(move_one(tmp.path(), "1", Some(2), false).is_err());
+
+        move_one(tmp.path(), "b", Some(2), false).unwrap();
+        assert_eq!(names(tmp.path()), vec!["001-a", "002-b", "003-c"]);
+    }
+
+    #[test]
+    fn move_one_takes_the_cursor_along() {
+        let tmp = tempdir().unwrap();
+        saga::init_saga(tmp.path(), "s", "plan").unwrap();
+        add(tmp.path(), 1, "a", StepStatus::Completed);
+        add(tmp.path(), 2, "b", StepStatus::InProgress);
+        set_cursor(tmp.path(), 2);
+
+        let report = move_one(tmp.path(), "2", Some(5), false).unwrap();
+        assert_eq!(report.cursor, Some((2, 5)));
+        assert_eq!(saga::load_saga(tmp.path()).unwrap().current_step, 5);
     }
 }

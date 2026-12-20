@@ -314,7 +314,7 @@ interface.
 | `agentrail edit <N> --prompt <p>` | Correct the prompt of a step not yet done |
 | `agentrail reserve <N> --for <owner>` | Reserve a step for another lane, branch or repository |
 | `agentrail unreserve <N>` | Take a reserved step back |
-| `agentrail renumber [--fix] [--dry-run]` | List steps that share a number; `--fix` moves the pending ones to the end |
+| `agentrail renumber [--fix | --step <S> [--to <N>]] [--dry-run]` | List steps that share a number; `--fix` moves the pending ones to the end; `--step` moves one named step of any status |
 | `agentrail remap [<commit-map>] [--from OLD --to NEW]` | Repair recorded commit hashes after a history rewrite |
 | `agentrail --version` | Show version and build info |
 
@@ -477,6 +477,21 @@ share a number they are listed as kept and the command exits 1. If the
 cursor pointed at a step that moved, it goes to the first open step at
 or after its old number, so nothing in between is stranded.
 
+When every step sharing a number is finished, `--fix` has nothing it may
+move. Name the one to move:
+
+```bash
+agentrail renumber --step 289-xtln-in-memory --dry-run   # preview
+agentrail renumber --step 289-xtln-in-memory             # to one past the highest number
+agentrail renumber --step 289-xtln-in-memory --to 296    # or to an unused number you choose
+```
+
+`--step` works on a step of any status. The directory, `step.toml` and
+the transcript header take the new number; `commits`, `status` and the
+dates are untouched, so `agentrail audit` still matches. The old number
+may still appear in commit messages and summaries written earlier. It
+exits 1 while other numbers are still shared, and lists them.
+
 ### Naming a step by slug
 
 `close`, `edit`, `reserve`, `unreserve`, `reopen` and `reorder` take a
@@ -488,8 +503,8 @@ refused with both names, and the slug or directory name picks one:
 agentrail close 045-drives-report --summary "Drives report" --commit 5a93fae
 ```
 
-`reorder` refuses to run at all while any number is shared: run
-`agentrail renumber --fix` first.
+`reorder` is refused when the move starts at, ends at or crosses a
+shared number; a shared number elsewhere does not block it.
 
 ## Tips
 
